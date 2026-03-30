@@ -1,0 +1,27 @@
+FROM python:3.12-slim
+
+RUN apt-get update && apt-get install -y --no-install-recommends \
+    gcc build-essential python3-dev libpq-dev && \
+    rm -rf /var/lib/apt/lists/*
+
+WORKDIR /app
+
+COPY requirements.txt .
+RUN pip install --no-cache-dir -r requirements.txt
+RUN pip install --no-cache-dir "psycopg[binary,pool]" "mem0ai[graph]" rank-bm25 langchain-neo4j neo4j
+
+# Patch pgvector provider for halfvec support (>2000 dims)
+RUN PGVEC_FILE=$(python3 -c "import mem0.vector_stores.pgvector as m; print(m.__file__)") && \
+    sed -i "s/vector({self.embedding_model_dims})/halfvec({self.embedding_model_dims})/g" "$PGVEC_FILE" && \
+    sed -i "s/%s::vector/%s::halfvec/g" "$PGVEC_FILE" && \
+    sed -i "s/vector_cosine_ops/halfvec_cosine_ops/g" "$PGVEC_FILE" && \
+    sed -i "s/vector_ip_ops/halfvec_ip_ops/g" "$PGVEC_FILE" && \
+    sed -i "s/vector_l2_ops/halfvec_l2_ops/g" "$PGVEC_FILE"
+
+COPY . .
+
+RUN mkdir -p /app/history
+
+EXPOSE 8000
+ENV PYTHONUNBUFFERED=1
+CMD ["uvicorn", "main:app", "--host", "0.0.0.0", "--port", "8000"]
